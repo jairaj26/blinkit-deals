@@ -1,5 +1,9 @@
 # ⚡ Blinkit Deal Hunter & Scout Suite (v3.6)
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Author: Jairaj Munirathnam](https://img.shields.io/badge/Author-Jairaj%20Munirathnam-blue.svg)](https://github.com/jairaj26)
+[![Version](https://img.shields.io/badge/Release-v3.6-10b981.svg)](https://github.com/jairaj26/blinkit-deals)
+
 > **Scout hidden clearance deals (60% to 90%+ OFF), search any grocery item by highest discount, or run an automated 24/7 background Telegram deal bot right from your PC!**
 
 This repository contains two complete tools:
@@ -16,8 +20,7 @@ This repository contains two complete tools:
   - [How to Use the Deal Hunter](#how-to-use-the-deal-hunter)
   - [Bookmarklet Features at a Glance](#bookmarklet-features-at-a-glance)
 - [🤖 Part 2: Automated Telegram Deal Bot (80%+ Clearance)](#-part-2-automated-telegram-deal-bot-80-clearance)
-  - [⚡ Option A: Windows Background Tasker (Recommended - Same as BigBasket)](#-option-a-windows-background-tasker-recommended)
-  - [⚙️ Option B: Advanced GitHub Actions Setup](#️-option-b-advanced-github-actions-setup)
+  - [⚡ Windows Background Tasker (1-Click Setup)](#-windows-background-tasker-1-click-setup)
 - [🛡️ Anti-Rate-Limit & Performance Architecture](#️-anti-rate-limit--performance-architecture)
 - [📄 License](#-license)
 
@@ -111,7 +114,7 @@ Combines deals into clean, compact messages (up to 12 items per message) separat
 
 ---
 
-### ⚡ Option A: Windows Background Tasker (Recommended)
+### ⚡ Windows Background Tasker (1-Click Setup)
 
 Just like the BigBasket automation, this runs completely natively on your Windows PC with **zero external webhooks, zero runner daemons, and zero open command windows**.
 
@@ -155,32 +158,6 @@ python blinkit_telegram_sniper.py --reset-history   # Reset deals tracking datab
 
 ---
 
-### ⚙️ Option B: Advanced GitHub Actions Setup
-
-For developers who prefer running the hunter workflow via GitHub Actions orchestration with a self-hosted runner and external webhook triggers:
-
-#### 1. Add GitHub Repository Secrets
-Under your GitHub repo: **Settings** $\to$ **Secrets and variables** $\to$ **Actions** $\to$ **New repository secret**:
-* `TELEGRAM_BOT_TOKEN`
-* `TELEGRAM_CHAT_ID`
-* `BLINKIT_LAT`
-* `BLINKIT_LON`
-* `MIN_DISCOUNT` *(Optional, default: 80)*
-
-#### 2. Connect Self-Hosted Windows Runner
-Under **Settings** $\to$ **Actions** $\to$ **Runners** $\to$ **New runner**, follow the commands:
-```powershell
-mkdir C:\actions-runner; cd C:\actions-runner
-# Download and extract runner
-./config.cmd --url https://github.com/<your-username>/blinkit-deals --token <TOKEN> --runasservice
-```
-
-#### 3. Schedule with cron-job.org
-Create a POST cron-job at `10 * * * *` targeting:
-`https://api.github.com/repos/<your-username>/blinkit-deals/actions/workflows/blinkit-deal-bot.yml/dispatches` with header `Authorization: Bearer <GITHUB_PAT>` and body `{"ref": "main"}`.
-
----
-
 ## 🛡️ Anti-Rate-Limit & Performance Architecture
 
 * **500ms Sequential Pacing**: The browser bookmarklet pauses 500ms between page requests, perfectly matching natural browsing speeds and avoiding IP blocks.
@@ -190,5 +167,34 @@ Create a POST cron-job at `10 * * * *` targeting:
 
 ---
 
-## 📄 License
-MIT © [jairaj26](https://github.com/jairaj26)
+## 📄 License & Attribution
+
+This project is licensed under the **MIT License** — authored and maintained by **Jairaj Munirathnam** ([@jairaj26](https://github.com/jairaj26)).
+
+```text
+Copyright (c) 2026 Jairaj Munirathnam (https://github.com/jairaj26)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### 🛡️ Attribution Requirement
+Under the terms of the MIT License, you are free to use, copy, modify, and distribute this codebase or bookmarklet. However, **you must retain the original copyright notice, attribution, and license text in all copies or substantial portions of the Software**. 
+
+If you build upon, fork, or showcase this project, please provide clear credit to **Jairaj Munirathnam** and link back to this repository:  
+👉 **[https://github.com/jairaj26/blinkit-deals](https://github.com/jairaj26/blinkit-deals)**

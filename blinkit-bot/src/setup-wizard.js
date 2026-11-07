@@ -124,14 +124,32 @@ function ensureVbsFile() {
 function registerScheduledTask() {
   return new Promise((resolve) => {
     ensureVbsFile();
-    const cmd = `schtasks.exe /create /tn "BlinkitDealHunter" /tr "wscript.exe \\"${VBS_FILE}\\"" /sc HOURLY /st 00:10 /f`;
-    exec(cmd, (err, stdout, stderr) => {
-      if (err) {
-        console.error('[Scheduler] Error creating task:', stderr || err.message);
-        resolve({ success: false, error: stderr || err.message });
+    const psScript = `
+    $action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '"${VBS_FILE}"' -WorkingDirectory '${BOT_DIR}'
+    $t1 = New-ScheduledTaskTrigger -Once -At '00:10' -RepetitionInterval (New-TimeSpan -Hours 1)
+    $t2 = New-ScheduledTaskTrigger -AtLogOn
+    $t2.Delay = 'PT1M'
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+    Register-ScheduledTask -TaskName 'BlinkitDealHunter' -Action $action -Trigger @($t1, $t2) -Settings $settings -Force
+    `;
+    const psCmd = `powershell -NoProfile -ExecutionPolicy Bypass -Command "${psScript.replace(/\r?\n/g, ' ')}"`;
+    exec(psCmd, (err, stdout, stderr) => {
+      if (!err) {
+        console.log('[Scheduler] Task registered successfully via PowerShell:', stdout.trim());
+        resolve({ success: true, message: stdout.trim() || 'Task registered successfully' });
       } else {
-        console.log('[Scheduler] Task registered successfully:', stdout.trim());
-        resolve({ success: true, message: stdout.trim() });
+        // Fallback to schtasks if PowerShell registration fails
+        console.warn('[Scheduler] PowerShell task creation failed, falling back to schtasks:', stderr || err.message);
+        const fallbackCmd = `schtasks.exe /create /tn "BlinkitDealHunter" /tr "wscript.exe \\"${VBS_FILE}\\"" /sc HOURLY /st 00:10 /f`;
+        exec(fallbackCmd, (fbErr, fbStdout, fbStderr) => {
+          if (fbErr) {
+            console.error('[Scheduler] Fallback schtasks also failed:', fbStderr || fbErr.message);
+            resolve({ success: false, error: fbStderr || fbErr.message });
+          } else {
+            console.log('[Scheduler] Fallback task registered successfully:', fbStdout.trim());
+            resolve({ success: true, message: fbStdout.trim() });
+          }
+        });
       }
     });
   });

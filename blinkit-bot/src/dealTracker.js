@@ -148,7 +148,29 @@ function processAndFilterDeals(scannedItems, options = {}) {
       continue;
     }
 
-    // 3. Case: Price dropped further or discount increased (even if previously suppressed)
+    // 3. Case: Deal reappeared after disappearing for > 12 hours (e.g. out of stock or MRP rebound)
+    const timeSinceLastSeenMs = existing.lastSeenAt ? (nowMs - new Date(existing.lastSeenAt).getTime()) : 0;
+    if (timeSinceLastSeenMs > 12 * 3600 * 1000) {
+      existing.mrp = item.mrp;
+      existing.price = item.price;
+      existing.discountPct = item.discountPct;
+      existing.savings = item.savings;
+      existing.url = item.url;
+      existing.image = item.image || existing.image;
+      existing.lastSeenAt = now.toISOString();
+      existing.firstSeenPriceAt = now.toISOString();
+      existing.consecutiveHoursSamePrice = 1;
+      existing.lastNotifiedPrice = item.price;
+      existing.lastNotifiedDiscount = item.discountPct;
+      existing.notifiedAt = now.toISOString();
+      existing.suppressedUntil = null;
+
+      toSend.push(item);
+      stats.newDeals++;
+      continue;
+    }
+
+    // 4. Case: Price dropped further or discount increased (even if previously suppressed)
     if (item.price < existing.lastNotifiedPrice || item.discountPct > existing.lastNotifiedDiscount) {
       existing.mrp = item.mrp;
       existing.price = item.price;
@@ -169,7 +191,7 @@ function processAndFilterDeals(scannedItems, options = {}) {
       continue;
     }
 
-    // 4. Check if item is in 1-week suppression cooldown
+    // 5. Check if item is in 1-week suppression cooldown
     if (existing.suppressedUntil) {
       const suppressionEnd = new Date(existing.suppressedUntil).getTime();
       if (nowMs < suppressionEnd) {
@@ -177,13 +199,21 @@ function processAndFilterDeals(scannedItems, options = {}) {
         stats.suppressedWeek++;
         continue;
       } else {
+        // Cooldown expired! Re-alert today and reset
         existing.suppressedUntil = null;
         existing.firstSeenPriceAt = now.toISOString();
+        existing.lastSeenAt = now.toISOString();
         existing.consecutiveHoursSamePrice = 1;
+        existing.lastNotifiedPrice = item.price;
+        existing.lastNotifiedDiscount = item.discountPct;
+        existing.notifiedAt = now.toISOString();
+        toSend.push(item);
+        stats.newDeals++;
+        continue;
       }
     }
 
-    // 5. Case: Identical (or higher) Price on subsequent fetch
+    // 6. Case: Identical (or higher) Price on subsequent fetch
     existing.lastSeenAt = now.toISOString();
     existing.price = item.price;
     existing.discountPct = item.discountPct;

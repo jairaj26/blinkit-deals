@@ -1,12 +1,25 @@
-/**
- * Blinkit Deal Hunter & Scout Suite v3.5
- * Paste into the DevTools console on https://blinkit.com (delivery location already set)
- * or run via the 1-click mobile/desktop bookmarklet.
+/*!
+ * Blinkit Deal Hunter & Scout Suite v3.6
+ * https://github.com/jairaj26/blinkit-deals
  *
- * - Server-side discount_desc sorting with 59% early-exit cutoff for lightning-fast crawls.
- * - 1-Click Popular Keyword chips (15 essential categories) for instant deal scouting.
+ * Copyright (c) 2026 Jairaj Munirathnam (https://github.com/jairaj26)
+ * Released under the MIT License.
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * Features:
+ * - Server-side discount_desc sorting with 50% early-exit cutoff for lightning-fast crawls.
+ * - 1-Click Popular Keyword chips (15 essential categories) fetching max 3 pages.
  * - ⚡ Scan All Deals: Mega Scout strictly fetching Page 1 of 25 essential categories with 2x auto-retry.
- * - In-memory session caching (searchCache & catDealsCache) for instant reloads.
+ * - In-memory session caching scoped by location with separate search & scout caches.
  * - Responsive 5-column desktop and 3-column mobile grid with clickable product cards.
  * - Results tab opens strictly AFTER products are fetched, deduplicated, and sorted.
  * - Graceful cancellation: displays partial deals collected if stopped mid-scan.
@@ -1550,7 +1563,7 @@
 
   // ---------- Helpers ----------
   const LIMIT = 15, MAX_PAGES = 200; // safety ceiling
-  const MIN_DISCOUNT_CUTOFF = 59; // Stop fetching next pages once discount drops below 59%
+  const MIN_DISCOUNT_CUTOFF = 50; // Stop fetching next pages once discount drops below 50%
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const tx = (v) => (v && typeof v === "object" ? v.text || "" : v == null ? "" : String(v));
   const toNum = (s) => { const n = parseFloat(String(s).replace(/[^0-9.]/g, "")); return Number.isFinite(n) ? n : 0; };
@@ -1558,9 +1571,14 @@
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const cap = (s) => String(s || "").split(" ").map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : "")).join(" ");
 
-  // Session caches to prevent duplicate calls
-  const searchCache = new Map();
+  // Session caches to prevent duplicate calls, scoped by store location
+  const fullSearchCache = new Map();
+  const megaScoutCache = new Map();
   const catDealsCache = new Map();
+
+  function getCacheKey(prefix, key) {
+    return `${CTX.lat || ""},${CTX.lon || ""}:${prefix}:${String(key).toLowerCase()}`;
+  }
 
   // ---------- Parsing ----------
   function toItem(d) {
@@ -1645,7 +1663,7 @@
   }
 
   function shouldStopAtCutoff(pageItems) {
-    if (!pageItems || pageItems.length < LIMIT) return true;
+    if (!pageItems || pageItems.length === 0) return true;
     if (pageItems.every((it) => it.soldOut)) return true;
     const lastRow = pageItems.slice(-3);
     const hasAboveCutoff = lastRow.some((it) => Math.round(it.discountPct) >= MIN_DISCOUNT_CUTOFF);
@@ -1715,7 +1733,7 @@
     const seen = new Set();
     const items = [];
     let pageIdx = 0, complete = false, partial = false;
-    const MAX_SEARCH_PAGES = 35; // safety cap
+    const MAX_SEARCH_PAGES = 3; // strictly max 3 pages
 
     while (!complete && pageIdx < MAX_SEARCH_PAGES) {
       if (signal && signal.aborted) {
@@ -1779,8 +1797,9 @@
       pageIdx++;
       onProgress(items.length, pageIdx);
 
-      // Must fetch at least 2 pages (pageIdx 0 and 1) before applying cutoff
-      if (!list || list.length === 0 || (pageIdx >= 2 && (items.length === beforeCount || shouldStopAtCutoff(list)))) {
+      // Page 1 (pageIdx === 1) is fetched by default regardless of discount.
+      // Subsequent pages (pages 2 and 3) are fetched only if items were returned and discount >= MIN_DISCOUNT_CUTOFF.
+      if (!list || list.length === 0 || (pageIdx >= 1 && (items.length === beforeCount || shouldStopAtCutoff(list)))) {
         complete = true;
       }
 
@@ -1814,9 +1833,13 @@
   ];
 
   async function fetchKeywordPage0(keyword, signal) {
-    const cacheKey = keyword.toLowerCase();
-    if (searchCache.has(cacheKey)) {
-      return searchCache.get(cacheKey).items;
+    const fullKey = getCacheKey("search", keyword);
+    if (fullSearchCache.has(fullKey)) {
+      return fullSearchCache.get(fullKey).items;
+    }
+    const megaKey = getCacheKey("mega", keyword);
+    if (megaScoutCache.has(megaKey)) {
+      return megaScoutCache.get(megaKey).items;
     }
     const searchUrl = `https://blinkit.com/v1/layout/search?q=${encodeURIComponent(keyword)}&search_type=type_to_search&page_index=0&offset=0&limit=15&oos_visibility=true&sort=discount_desc`;
     const res = await fetch(searchUrl, {
@@ -2140,7 +2163,12 @@ tr:hover td{background:var(--soft)}
       h("div", { class: "bar" },
         h("div", { class: "bar-row r1" }, search, c25, c40, c60),
         h("div", { class: "bar-row r2" }, cStock, catSel, sel, h("div", { class: "seg" }, vGrid, vList), h("button", { class: "chip btn-csv", text: "Export CSV", onclick: exportCsv }))),
-      count, content));
+      count, content,
+      h("div", { style: "margin-top:40px;padding:16px 0;border-top:1px solid var(--line);text-align:center;color:var(--muted);font-size:12px;line-height:1.5" },
+        "⚡ Blinkit Deal Hunter & Scout Suite · Copyright © 2026 ",
+        h("b", { style: "color:var(--fg)" }, "Jairaj Munirathnam"),
+        " · Released under the ",
+        h("a", { href: "https://opensource.org/licenses/MIT", target: "_blank", rel: "noopener noreferrer", style: "color:var(--accent);text-decoration:underline" }, "MIT License"))));
 
     function render() {
       const rows = visible();
@@ -2417,6 +2445,9 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
         <button class="link" id="cancel" hidden>Cancel</button>
         <button class="link" id="view-last" hidden>View results &nearr;</button>
       </div>
+      <div style="margin-top:6px;font-size:10px;color:var(--muted);text-align:center;line-height:1.2;opacity:0.85">
+        © 2026 Jairaj Munirathnam · MIT License
+      </div>
     </footer>
   </aside>
 </div>`;
@@ -2433,8 +2464,17 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
   const groupCache = new Map();
   let busy = false, ctrl = null;
 
+  let lastStoreKey = "";
   function updateContextUI() {
     CTX = getDynamicContext();
+    const currentStoreKey = `${CTX.lat || ""},${CTX.lon || ""},${CTX.chainId || ""}`;
+    if (lastStoreKey && lastStoreKey !== currentStoreKey) {
+      fullSearchCache.clear();
+      megaScoutCache.clear();
+      catDealsCache.clear();
+      groupCache.clear();
+    }
+    lastStoreKey = currentStoreKey;
     let storeId = (CTX.chainId || "").trim();
     if (!storeId && CTX.locality) {
       const m = CTX.locality.match(/store\s*(\d+)/i);
@@ -2647,7 +2687,7 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
   };
 
   async function fetchSubPage1(catUuid, sub, signal) {
-    const cacheKey = `${catUuid}:${sub.id}`;
+    const cacheKey = getCacheKey("cat", `${catUuid}:${sub.id}`);
     if (catDealsCache.has(cacheKey)) {
       return catDealsCache.get(cacheKey);
     }
@@ -2703,7 +2743,7 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
     setStatus("Scanning " + targetSubs.length + " subcategories...");
     setProgress(0.02);
 
-    const seen = new Set();
+    const seen = new Map();
     const items = [];
     let failedCount = 0;
     let cancelled = false;
@@ -2724,17 +2764,15 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
             const copy = Object.assign({}, it);
             const key = copy.productId || (copy.name + "|" + copy.variant);
             const subName = sub.name;
-            if (!seen.has(key)) {
-              seen.add(key);
+            const existing = seen.get(key);
+            if (!existing) {
               copy.category = subName;
               copy.categories = [subName];
+              seen.set(key, copy);
               items.push(copy);
             } else {
-              const existing = items.find((x) => (x.productId || (x.name + "|" + x.variant)) === key);
-              if (existing) {
-                if (!existing.categories) existing.categories = [existing.category || subName];
-                if (!existing.categories.includes(subName)) existing.categories.push(subName);
-              }
+              if (!existing.categories) existing.categories = [existing.category || subName];
+              if (!existing.categories.includes(subName)) existing.categories.push(subName);
             }
           });
         }
@@ -2804,9 +2842,9 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
     }
 
     // Check session cache first
-    const cacheKey = q.toLowerCase();
-    if (searchCache.has(cacheKey)) {
-      const cached = searchCache.get(cacheKey);
+    const cacheKey = getCacheKey("search", q);
+    if (fullSearchCache.has(cacheKey)) {
+      const cached = fullSearchCache.get(cacheKey);
       const html = buildResultsHtml({
         items: cached.items, complete: cached.complete, partial: cached.partial, cancelled: false,
         meta: { category: 'Search: "' + q + '"', subcategory: cached.items.length + " products (" + cached.pagesScanned + " pages)", locality: CTX.locality, chainId: CTX.chainId, at: Date.now() },
@@ -2823,7 +2861,7 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
 
     try {
       const r = await crawlSearch(q, (count, pages) => {
-        setProgress(Math.min(0.95, pages / 15));
+        setProgress(Math.min(0.95, pages / 3));
         setStatus("Found " + count + " products (" + pages + " pages, 500ms pause)...");
       }, ctrl.signal);
 
@@ -2843,7 +2881,7 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
 
       // Save to cache ONLY IF NOT CANCELLED
       if (!r.cancelled) {
-        searchCache.set(cacheKey, { items: r.items, complete: r.complete, partial: r.partial, pagesScanned: r.pagesScanned });
+        fullSearchCache.set(cacheKey, { items: r.items, complete: r.complete, partial: r.partial, pagesScanned: r.pagesScanned });
       }
 
       const html = buildResultsHtml({
@@ -2871,7 +2909,7 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
     setProgress(0.01);
     setStatus("Scanning 25 essential categories (page 1 deals)...");
 
-    const seen = new Set();
+    const seen = new Map();
     const items = [];
     const failedKeywords = [];
     let cancelled = false;
@@ -2883,15 +2921,20 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
           break;
         }
         const kw = ALL_KEYWORDS[i];
-        const cacheKey = kw.toLowerCase();
-        const fromCache = searchCache.has(cacheKey);
+        const fullKey = getCacheKey("search", kw);
+        const megaKey = getCacheKey("mega", kw);
+        const fromFull = fullSearchCache.has(fullKey);
+        const fromMega = megaScoutCache.has(megaKey);
+        const fromCache = fromFull || fromMega;
 
         setStatus("Scanning '" + kw + "' (" + (i + 1) + "/" + ALL_KEYWORDS.length + (fromCache ? " [cached]" : "") + ") · " + items.length + " deals found...");
         setProgress((i + 1) / ALL_KEYWORDS.length);
 
         let list = null;
-        if (fromCache) {
-          list = searchCache.get(cacheKey).items;
+        if (fromFull) {
+          list = fullSearchCache.get(fullKey).items;
+        } else if (fromMega) {
+          list = megaScoutCache.get(megaKey).items;
         } else {
           try {
             list = await fetchKeywordPage0(kw, ctrl.signal);
@@ -2906,24 +2949,22 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
 
         if (list && list.length) {
           if (!fromCache) {
-            searchCache.set(cacheKey, { items: list, complete: false, partial: false, pagesScanned: 1 });
+            megaScoutCache.set(megaKey, { items: list, complete: false, partial: false, pagesScanned: 1 });
           }
           const catName = cap(kw);
           for (const rawIt of list) {
             const it = Object.assign({}, rawIt);
             if (it.discountPct > 0) {
               const key = it.productId || (it.name + "|" + it.variant);
-              if (!seen.has(key)) {
-                seen.add(key);
+              const existing = seen.get(key);
+              if (!existing) {
                 it.category = catName;
                 it.categories = [catName];
+                seen.set(key, it);
                 items.push(it);
               } else {
-                const existing = items.find((x) => (x.productId || (x.name + "|" + x.variant)) === key);
-                if (existing) {
-                  if (!existing.categories) existing.categories = [existing.category || catName];
-                  if (!existing.categories.includes(catName)) existing.categories.push(catName);
-                }
+                if (!existing.categories) existing.categories = [existing.category || catName];
+                if (!existing.categories.includes(catName)) existing.categories.push(catName);
               }
             }
           }
@@ -3004,22 +3045,21 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
             const list = await fetchKeywordPage0(kw, ctrl.signal);
             if (list && list.length) {
               const catName = cap(kw);
-              searchCache.set(kw.toLowerCase(), { items: list, complete: false, partial: false, pagesScanned: 1 });
+              const megaKey = getCacheKey("mega", kw);
+              megaScoutCache.set(megaKey, { items: list, complete: false, partial: false, pagesScanned: 1 });
               for (const rawIt of list) {
                 const it = Object.assign({}, rawIt);
                 if (it.discountPct > 0) {
                   const key = it.productId || (it.name + "|" + it.variant);
-                  if (!seen.has(key)) {
-                    seen.add(key);
+                  const existing = seen.get(key);
+                  if (!existing) {
                     it.category = catName;
                     it.categories = [catName];
+                    seen.set(key, it);
                     items.push(it);
                   } else {
-                    const existing = items.find((x) => (x.productId || (x.name + "|" + x.variant)) === key);
-                    if (existing) {
-                      if (!existing.categories) existing.categories = [existing.category || catName];
-                      if (!existing.categories.includes(catName)) existing.categories.push(catName);
-                    }
+                    if (!existing.categories) existing.categories = [existing.category || catName];
+                    if (!existing.categories.includes(catName)) existing.categories.push(catName);
                   }
                 }
               }

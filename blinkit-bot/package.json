@@ -13,7 +13,7 @@
     "deals",
     "discounts"
   ],
-  "author": "jairaj26",
+  "author": "Jairaj Munirathnam (https://github.com/jairaj26)",
   "license": "MIT",
   "dependencies": {
     "dotenv": "^16.4.5",

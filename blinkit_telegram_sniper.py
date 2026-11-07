@@ -1,6 +1,9 @@
 """
 Blinkit Deal Sniper - Headless Telegram Bot Automation
 =========================================================
+Copyright (c) 2026 Jairaj Munirathnam (https://github.com/jairaj26)
+Released under the MIT License.
+
 Runs completely in the background without opening any visible window or browser.
 Scans Blinkit for steep clearance discounts (>=80% OFF) and alerts via Telegram Bot.
 
@@ -31,6 +34,7 @@ import os
 import time
 import json
 import re
+import html
 import argparse
 import subprocess
 import urllib.request
@@ -53,7 +57,19 @@ ENV_FILE = os.path.join(SCRIPT_DIR, ".env")
 # Also check blinkit-bot/.env if present
 BOT_DIR_ENV = os.path.join(SCRIPT_DIR, "blinkit-bot", ".env")
 HISTORY_FILE = os.path.join(SCRIPT_DIR, "blinkit_deals_history.json")
+LOG_FILE = os.path.join(SCRIPT_DIR, "sniper.log")
 TASK_NAME = "BlinkitTelegramSniper"
+
+def log(msg: str):
+    """Print to stdout and safely append timestamped entry to sniper.log."""
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    line = f"[{timestamp}] {msg}"
+    print(line)
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
 
 def load_env():
     """Load settings from .env file without external dependencies."""
@@ -87,6 +103,12 @@ def load_env():
                             config[k] = v
         except Exception as e:
             print(f"[!] Warning reading .env: {e}")
+
+    # Fallback to system environment variables if present
+    for k in config:
+        if os.environ.get(k):
+            config[k] = int(os.environ[k]) if k == "MIN_DISCOUNT" else os.environ[k]
+
     return config
 
 CFG = load_env()
@@ -142,19 +164,19 @@ ALL_CATEGORIES = [
 # ==============================================================================
 
 def send_telegram_message(text: str, bot_token: str = None, chat_id: str = None) -> bool:
-    """Send a formatted message to Telegram Bot via HTTP API."""
+    """Send an HTML-formatted message to Telegram Bot via HTTP API."""
     token = bot_token or CFG["TELEGRAM_BOT_TOKEN"]
     cid = chat_id or CFG["TELEGRAM_CHAT_ID"]
 
     if not token or not cid:
-        print("[!] Telegram credentials missing! Please configure TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env")
+        log("[!] Telegram credentials missing! Please configure TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env")
         return False
 
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     payload = {
         "chat_id": cid,
         "text": text,
-        "parse_mode": "Markdown",
+        "parse_mode": "HTML",
         "disable_web_page_preview": True
     }
 
@@ -166,9 +188,12 @@ def send_telegram_message(text: str, bot_token: str = None, chat_id: str = None)
             return res_json.get("ok", False)
     except urllib.error.HTTPError as e:
         err_msg = e.read().decode()
-        print(f"[!] Telegram API error ({e.code}): {err_msg}")
-        if "can't parse entities" in err_msg.lower():
+        log(f"[!] Telegram API error ({e.code}): {err_msg}")
+        if "can't parse entities" in err_msg.lower() or "entity" in err_msg.lower():
             try:
+                # Strip HTML tags and send plain text as graceful fallback
+                plain_text = re.sub(r"<[^>]+>", "", text)
+                payload["text"] = plain_text
                 payload.pop("parse_mode", None)
                 data = json.dumps(payload).encode("utf-8")
                 req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
@@ -178,13 +203,13 @@ def send_telegram_message(text: str, bot_token: str = None, chat_id: str = None)
                 pass
         return False
     except Exception as e:
-        print(f"[!] Network error sending to Telegram: {e}")
+        log(f"[!] Network error sending to Telegram: {e}")
         return False
 
 
 def chunk_and_send_deals(deal_items: list, bot_token: str = None, chat_id: str = None) -> int:
     """
-    Format deals into exact 3-line blocks separated by \\n\\n,
+    Format deals into exact 3-line HTML blocks separated by \\n\\n,
     chunk them safely within Telegram's 4096 char limit, and send.
     """
     if not deal_items:
@@ -192,15 +217,22 @@ def chunk_and_send_deals(deal_items: list, bot_token: str = None, chat_id: str =
 
     deal_blocks = []
     for d in deal_items:
-        title = d["name"]
+        title = html.escape(d["name"])
+        url = html.escape(d["url"], quote=True)
         sp_str = str(int(d["sp"])) if float(d["sp"]).is_integer() else f"{d['sp']:.2f}"
         mrp_str = str(int(d["mrp"])) if float(d["mrp"]).is_integer() else f"{d['mrp']:.2f}"
         disc_str = str(int(d["disc"]))
 
+        if d.get("is_price_drop") and d.get("old_price"):
+            old_p = str(int(d["old_price"])) if float(d["old_price"]).is_integer() else f"{d['old_price']:.2f}"
+            price_line = f"📉 <b>PRICE DROP: ₹{sp_str}</b> (Was ₹{old_p} | MRP: ₹{mrp_str}) || <b>{disc_str}% OFF</b>"
+        else:
+            price_line = f"💰 ₹{sp_str} (MRP: ₹{mrp_str}) || <b>{disc_str}% OFF</b>"
+
         block = (
-            f"🛍️ {title}\n"
-            f"💰 ₹{sp_str} (MRP: ₹{mrp_str}) || {disc_str}% OFF\n"
-            f"🔗 [Buy on Blinkit ⚡️]({d['url']})"
+            f"🛍️ <b>{title}</b>\n"
+            f"{price_line}\n"
+            f"🔗 <a href=\"{url}\">Buy on Blinkit ⚡️</a>"
         )
         deal_blocks.append(block)
 
@@ -225,9 +257,9 @@ def chunk_and_send_deals(deal_items: list, bot_token: str = None, chat_id: str =
         ok = send_telegram_message(msg, bot_token, chat_id)
         if ok:
             sent_count += 1
-            print(f"[OK] Sent Telegram message batch [{idx + 1}/{len(messages)}]")
+            log(f"[OK] Sent Telegram message batch [{idx + 1}/{len(messages)}]")
         else:
-            print(f"[!] Failed to send Telegram message batch [{idx + 1}/{len(messages)}]")
+            log(f"[!] Failed to send Telegram message batch [{idx + 1}/{len(messages)}]")
         time.sleep(1)
 
     return sent_count
@@ -276,7 +308,7 @@ def filter_deals_with_cooloff(scanned_deals: list, today_str: str = None) -> tup
     deals_to_send = []
 
     for item in scanned_deals:
-        pid = str(item["id"])
+        pid = str(item["id"]) if item.get("id") else re.sub(r"[^a-z0-9]", "", item.get("name", "").lower())
         curr_disc = round(float(item["disc"]))
         curr_price = float(item["sp"])
 
@@ -294,7 +326,7 @@ def filter_deals_with_cooloff(scanned_deals: list, today_str: str = None) -> tup
                 "consecutive_days": 1,
                 "title": item["name"]
             }
-            deals_to_send.append(item)
+            deals_to_send.append(dict(item))
             continue
 
         last_sent = record.get("last_sent")
@@ -304,13 +336,21 @@ def filter_deals_with_cooloff(scanned_deals: list, today_str: str = None) -> tup
 
         # Check if discount increased or price dropped
         if curr_disc > last_disc or curr_price < last_price:
+            old_p = record.get("last_price")
+            old_d = record.get("last_disc")
             record["last_sent"] = today_str
             record["last_disc"] = curr_disc
             record["last_price"] = curr_price
             record["last_seen"] = today_str
             record["suppressed_until"] = None
             history[pid] = record
-            deals_to_send.append(item)
+
+            deal_copy = dict(item)
+            if old_p and old_p != float('inf') and curr_price < old_p:
+                deal_copy["is_price_drop"] = True
+                deal_copy["old_price"] = old_p
+                deal_copy["old_disc"] = old_d
+            deals_to_send.append(deal_copy)
             continue
 
         # Check if under 7-day suppression
@@ -321,8 +361,19 @@ def filter_deals_with_cooloff(scanned_deals: list, today_str: str = None) -> tup
                     record["last_seen"] = today_str
                     history[pid] = record
                     continue
+                else:
+                    # 7-day cooloff expired! Re-alert today and reset counters
+                    record["suppressed_until"] = None
+                    record["consecutive_days"] = 1
+                    record["last_sent"] = today_str
+                    record["last_seen"] = today_str
+                    record["last_disc"] = curr_disc
+                    record["last_price"] = curr_price
+                    history[pid] = record
+                    deals_to_send.append(dict(item))
+                    continue
             except Exception:
-                pass
+                record["suppressed_until"] = None
 
         # If already sent today at this exact price, don't spam
         if last_sent == today_str:
@@ -452,7 +503,7 @@ def scan_all_categories() -> list:
     cookie = CFG.get("BLINKIT_COOKIE", "")
 
     all_deals = []
-    print(f"[*] Scanning 50 categories at location ({lat}, {lon}) for >={min_disc}% OFF...")
+    log(f"[*] Scanning 50 categories at location ({lat}, {lon}) for >={min_disc}% OFF...")
 
     for idx, cat in enumerate(ALL_CATEGORIES):
         items = fetch_category_deals(cat, lat, lon, cookie)
@@ -465,18 +516,17 @@ def scan_all_categories() -> list:
                 cat_deals += 1
 
         if cat_deals > 0:
-            print(f"    [+] {cat.capitalize()}: {cat_deals} deal(s) found")
+            log(f"    [+] {cat.capitalize()}: {cat_deals} deal(s) found")
 
         time.sleep(0.3)  # Polite pacing (entire scan ~15-18 seconds)
 
-    # Deduplicate deals across categories by Product ID
+    # Deduplicate deals across categories by composite Product ID or sanitized name
     unique_deals = []
-    seen_ids = set()
+    seen_keys = set()
     for d in all_deals:
-        if d["id"] and d["id"] not in seen_ids:
-            seen_ids.add(d["id"])
-            unique_deals.append(d)
-        elif not d["id"]:
+        key = str(d["id"]) if d.get("id") else re.sub(r"[^a-z0-9]", "", d.get("name", "").lower())
+        if key and key not in seen_keys:
+            seen_keys.add(key)
             unique_deals.append(d)
 
     unique_deals.sort(key=lambda x: x["disc"], reverse=True)
@@ -495,16 +545,18 @@ def install_task():
     if not os.path.exists(pythonw_path):
         pythonw_path = sys.executable
 
-    print(f"[*] Registering background scheduled task: {TASK_NAME}")
-    print("[*] Schedule: Every 1 Hour at :10 past the hour (e.g. 1:10, 2:10, 3:10)")
-    print(f"[*] Executable: {pythonw_path} (100% silent, 0 popups)")
+    log(f"[*] Registering background scheduled task: {TASK_NAME}")
+    log("[*] Schedule: Every 1 Hour at :10 past the hour + 1 min after Logon")
+    log(f"[*] Executable: {pythonw_path} (100% silent background, working dir: {SCRIPT_DIR})")
 
     ps_script = f"""
     $ErrorActionPreference = 'Stop'
-    $action = New-ScheduledTaskAction -Execute '{pythonw_path}' -Argument '"{script_path}" --run-now'
-    $trigger = New-ScheduledTaskTrigger -Once -At '00:10' -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Days 9999)
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-    Register-ScheduledTask -TaskName '{TASK_NAME}' -Action $action -Trigger $trigger -Settings $settings -Force
+    $action = New-ScheduledTaskAction -Execute '{pythonw_path}' -Argument '"{script_path}" --run-now' -WorkingDirectory '{SCRIPT_DIR}'
+    $t1 = New-ScheduledTaskTrigger -Once -At '00:10' -RepetitionInterval (New-TimeSpan -Hours 1)
+    $t2 = New-ScheduledTaskTrigger -AtLogOn
+    $t2.Delay = 'PT1M'
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+    Register-ScheduledTask -TaskName '{TASK_NAME}' -Action $action -Trigger @($t1, $t2) -Settings $settings -Force
     """
 
     try:
@@ -513,20 +565,21 @@ def install_task():
             capture_output=True, text=True, check=False
         )
         if res.returncode == 0:
-            print(f"\n[OK] SUCCESS: Background task '{TASK_NAME}' registered successfully!")
-            print("    Permanently active in Windows Task Scheduler:")
-            print("      • Runs completely hidden via pythonw.exe (0 popups, 0 browser windows)")
-            print("      • Executes every hour at :10 (1:10, 2:10, 3:10...)")
-            print("      • Missed runs catch-up: Enabled (StartWhenAvailable)")
-            print("      • Battery / Laptop safe: Enabled (AllowStartIfOnBatteries)")
-            print("\n    - Test immediately with : python blinkit_telegram_sniper.py --now")
-            print("    - Test Telegram alert   : python blinkit_telegram_sniper.py --test-telegram")
-            print("    - Check status with     : python blinkit_telegram_sniper.py --status-task")
-            print("    - Remove anytime with   : python blinkit_telegram_sniper.py --remove-task\n")
+            log(f"\n[OK] SUCCESS: Background task '{TASK_NAME}' registered successfully!")
+            log("    Permanently active in Windows Task Scheduler:")
+            log("      • Runs completely hidden via pythonw.exe (0 popups, 0 browser windows)")
+            log("      • Executes every hour at :10 (1:10, 2:10, 3:10...) + 1 min after login")
+            log("      • Missed runs catch-up: Enabled (StartWhenAvailable)")
+            log("      • Battery / Laptop safe: Enabled (AllowStartIfOnBatteries)")
+            log("      • File logging: Active in sniper.log")
+            log("\n    - Test immediately with : python blinkit_telegram_sniper.py --now")
+            log("    - Test Telegram alert   : python blinkit_telegram_sniper.py --test-telegram")
+            log("    - Check status with     : python blinkit_telegram_sniper.py --status-task")
+            log("    - Remove anytime with   : python blinkit_telegram_sniper.py --remove-task\n")
         else:
-            print(f"[X] Error creating task:\n{res.stderr.strip() or res.stdout.strip()}")
+            log(f"[X] Error creating task:\n{res.stderr.strip() or res.stdout.strip()}")
     except Exception as e:
-        print(f"[!] Execution failed: {e}")
+        log(f"[!] Execution failed: {e}")
 
 
 def remove_task():
@@ -534,9 +587,9 @@ def remove_task():
     cmd = ["schtasks", "/delete", "/tn", TASK_NAME, "/f"]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode == 0:
-        print(f"[OK] Scheduled task '{TASK_NAME}' removed.")
+        log(f"[OK] Scheduled task '{TASK_NAME}' removed.")
     else:
-        print(f"[!] Task '{TASK_NAME}' was not found or could not be removed.")
+        log(f"[!] Task '{TASK_NAME}' was not found or could not be removed.")
 
 
 def status_task():
@@ -545,18 +598,18 @@ def status_task():
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if res.returncode == 0:
-            print(f"[OK] Task '{TASK_NAME}' is currently ACTIVE.\n")
-            print("  Schedule: Hourly at :10 past every hour\n")
+            log(f"[OK] Task '{TASK_NAME}' is currently ACTIVE.\n")
+            log("  Schedule: Hourly at :10 past every hour + At Logon\n")
             for line in res.stdout.splitlines():
                 line_str = line.strip()
                 if any(line_str.startswith(k) for k in [
                     "TaskName:", "Status:", "Next Run Time:", "Last Run Time:", "Last Result:", "Schedule Type:", "Start Time:"
                 ]):
-                    print(f"  {line_str}")
+                    log(f"  {line_str}")
         else:
-            print(f"[!] Task '{TASK_NAME}' is NOT registered.")
+            log(f"[!] Task '{TASK_NAME}' is NOT registered.")
     except Exception as e:
-        print(f"[!] Error querying status: {e}")
+        log(f"[!] Error querying status: {e}")
 
 # ==============================================================================
 # Main Workflows
@@ -564,34 +617,34 @@ def status_task():
 
 def execute_scan_and_alert():
     """Perform full background scan across 50 categories, apply cooloff, and send to Telegram."""
-    print("=" * 65)
-    print("  ⚡ Blinkit Deal Sniper - Headless Background Execution")
-    print("=" * 65)
-    print(f"[*] Execution time: {datetime.now().strftime('%Y-%m-%d %I:%M:%S %p')}")
+    log("=" * 65)
+    log("  ⚡ Blinkit Deal Sniper - Headless Background Execution")
+    log("=" * 65)
+    log(f"[*] Execution time: {datetime.now().strftime('%Y-%m-%d %I:%M:%S %p')}")
 
     scanned_deals = scan_all_categories()
-    print(f"\n[*] Total matching clearance deals found: {len(scanned_deals)}")
+    log(f"\n[*] Total matching clearance deals found: {len(scanned_deals)}")
 
     if not scanned_deals:
-        print("[*] No deals found matching filter threshold currently.")
+        log("[*] No deals found matching filter threshold currently.")
         return
 
-    deals_to_send, _ = filter_deals_with_cooloff(scanned_deals)
-    print(f"[*] Deals eligible to alert (after cooloff/dedup): {len(deals_to_send)}")
+    deals_to_send, history = filter_deals_with_cooloff(scanned_deals)
+    log(f"[*] Deals eligible to alert (after cooloff/dedup): {len(deals_to_send)} (tracked history size: {len(history)})")
 
     if not deals_to_send:
-        print("[*] All deals are either already alerted today or suppressed by the 7-day rule.")
+        log("[*] All deals are either already alerted today or suppressed by the 7-day rule.")
         return
 
-    print("\n[*] Sending deals to Telegram...")
+    log("\n[*] Sending deals to Telegram...")
     batches = chunk_and_send_deals(deals_to_send)
-    print(f"[OK] Done! Delivered {len(deals_to_send)} deals across {batches} Telegram message(s).")
+    log(f"[OK] Done! Delivered {len(deals_to_send)} deals across {batches} Telegram message(s).")
 
 
 def test_telegram_alert():
     """Send a test deal to verify Telegram bot setup."""
     ensure_env_configured()
-    print("[*] Testing Telegram bot credentials...")
+    log("[*] Testing Telegram bot credentials...")
     sample_deal = [{
         "name": "ReeQ Refillable Soap Dispenser (Plastic, Black)",
         "sp": 299,
@@ -601,9 +654,9 @@ def test_telegram_alert():
     }]
     count = chunk_and_send_deals(sample_deal)
     if count > 0:
-        print("[OK] Test message delivered successfully to your Telegram chat!")
+        log("[OK] Test message delivered successfully to your Telegram chat!")
     else:
-        print("[!] Test failed. Please check your TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env")
+        log("[!] Test failed. Please check your TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env")
 
 
 def reset_history():

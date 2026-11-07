@@ -30,18 +30,22 @@ async function build() {
     mangle: {
       toplevel: false,
     },
+    format: {
+      comments: false,
+    },
   });
 
   if (minResult.error) {
     throw minResult.error;
   }
 
-  const minCode = minResult.code;
+  const LICENSE_HEADER = '/*!\n * Blinkit Deal Hunter & Scout Suite v3.6\n * https://github.com/jairaj26/blinkit-deals\n *\n * Copyright (c) 2026 Jairaj Munirathnam\n * Released under the MIT License\n */\n';
+  const minCode = LICENSE_HEADER + minResult.code;
   fs.writeFileSync('blinkit-deals.min.js', minCode, 'utf8');
   console.log('✓ Wrote blinkit-deals.min.js (' + minCode.length + ' bytes)');
 
   // 3. Standalone Bookmarklet
-  const standaloneBookmarklet = 'javascript:' + minCode;
+  const standaloneBookmarklet = 'javascript:/* (c) 2026 Jairaj Munirathnam - MIT License */' + minResult.code;
   fs.writeFileSync('bookmarklet.txt', standaloneBookmarklet, 'utf8');
   console.log('✓ Wrote bookmarklet.txt (' + standaloneBookmarklet.length + ' bytes)');
 
@@ -481,7 +485,7 @@ async function build() {
     </div>
 
     <div class="footer">
-      Built with ⚡ for the Quick-Commerce Deals Community · <a href="https://github.com/jairaj26/blinkit-deals" target="_blank">View on GitHub</a>
+      Created by <b>Jairaj Munirathnam</b> (<a href="https://github.com/jairaj26" target="_blank">@jairaj26</a>) · Released under the <a href="https://github.com/jairaj26/blinkit-deals/blob/main/LICENSE" target="_blank">MIT License</a> · <a href="https://github.com/jairaj26/blinkit-deals" target="_blank">GitHub Repository</a>
     </div>
   </div>
 
@@ -491,7 +495,7 @@ async function build() {
 
     document.getElementById("code-mobile").value = MOBILE_CODE;
     document.getElementById("code-main").value = STANDALONE_CODE;
-    document.getElementById("btn-drag").setAttribute("href", MOBILE_CODE);
+    document.getElementById("btn-drag").setAttribute("href", STANDALONE_CODE);
 
     function copyMobileCode() {
       navigator.clipboard.writeText(MOBILE_CODE).then(() => {

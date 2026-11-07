@@ -6,3 +6,15 @@ scratch/
 *.tmp
 .DS_Store
 Thumbs.db
+
+# Sensitive environment credentials
+.env
+.env*.local
+
+# Local deal caches and history
+blinkit_deals_history.json
+data/*.json
+
+# Repomix dumps and packaging archives
+repomix*
+
