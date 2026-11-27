@@ -26,8 +26,8 @@ async function main() {
 
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = process.env.TELEGRAM_CHAT_ID;
-  const lat = process.env.BLINKIT_LAT || '13.0388595';
-  const lon = process.env.BLINKIT_LON || '77.60125099999999';
+  const lat = process.env.BLINKIT_LAT || '12.9716';
+  const lon = process.env.BLINKIT_LON || '77.5946';
   const cookie = process.env.BLINKIT_COOKIE || '';
   const proxyUrl = process.env.PROXY_URL || '';
 
@@ -47,7 +47,7 @@ async function main() {
     console.warn('[Runner] Running in DRY-RUN mode automatically to prevent crashes.\n');
   }
 
-  // 1. Fetch Page 1 across all 36 categories with discount_desc
+  // 1. Fetch Page 1 across all 50 categories with discount_desc
   const { items: scannedItems, categoriesScanned } = await fetchHighDiscountDeals({
     lat,
     lon,

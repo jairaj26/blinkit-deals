@@ -1,0 +1,14 @@
+{
+  "name": "blinkit-deals",
+  "version": "3.6.0",
+  "description": "Blinkit Deal Hunter & Scout Suite (Bookmarklet & Telegram Deal Bot)",
+  "private": true,
+  "scripts": {
+    "build": "node build.js"
+  },
+  "author": "Jairaj Munirathnam (https://github.com/jairaj26)",
+  "license": "MIT",
+  "devDependencies": {
+    "terser": "^5.39.0"
+  }
+}

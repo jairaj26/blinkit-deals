@@ -55,7 +55,7 @@ function testTelegram(token, chatId) {
 
     const payload = JSON.stringify({
       chat_id: chatId,
-      text: '⚡ *Blinkit Deal Hunter Connected!*\n\nYour Telegram Bot is successfully linked. You will receive 80%+ clearance alerts here every hour at :10 past the hour!',
+      text: '⚡ *Blinkit Deal Hunter Connected!*\n\nYour Telegram Bot is successfully linked. You will receive clearance alerts matching your configured discount threshold here every hour at :10 past the hour!',
       parse_mode: 'Markdown'
     });
 
@@ -98,8 +98,8 @@ function saveEnvFile(config) {
     '# Blinkit Deal Hunter - Configuration',
     `TELEGRAM_BOT_TOKEN=${config.token || ''}`,
     `TELEGRAM_CHAT_ID=${config.chatId || ''}`,
-    `BLINKIT_LAT=${config.lat || '13.0388595'}`,
-    `BLINKIT_LON=${config.lon || '77.60125099999999'}`,
+    `BLINKIT_LAT=${config.lat || '12.9716'}`,
+    `BLINKIT_LON=${config.lon || '77.5946'}`,
     `MIN_DISCOUNT=${config.minDiscount || '80'}`
   ];
   if (config.cookie) {
@@ -599,17 +599,17 @@ const HTML_PAGE = `<!DOCTYPE html>
 
       <div class="field-group" style="margin-top:10px;">
         <label>Or Paste Google Maps Link</label>
-        <input type="text" id="mapsLink" placeholder="Paste link (e.g. https://maps.google.com/?q=13.038,77.601)" oninput="parseMapsLink()">
+        <input type="text" id="mapsLink" placeholder="Paste link (e.g. https://maps.google.com/?q=12.9716,77.5946)" oninput="parseMapsLink()">
       </div>
 
       <div class="coords-grid">
         <div>
           <label>Latitude (Lat)</label>
-          <input type="text" id="lat" placeholder="13.0388595">
+          <input type="text" id="lat" placeholder="12.9716">
         </div>
         <div>
           <label>Longitude (Lon)</label>
-          <input type="text" id="lon" placeholder="77.601251">
+          <input type="text" id="lon" placeholder="77.5946">
         </div>
       </div>
     </div>
@@ -741,7 +741,7 @@ const HTML_PAGE = `<!DOCTYPE html>
       const val = document.getElementById('mapsLink').value.trim();
       if (!val) return;
 
-      // Match @13.0388595,77.601251 or ?q=13.0388595,77.601251
+      // Match @12.9716,77.5946 or ?q=12.9716,77.5946
       const atMatch = val.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
       const qMatch = val.match(/[?&]q=(-?\d+\.\d+),(-?\d+\.\d+)/);
       const rawMatch = val.match(/^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/);
@@ -855,8 +855,11 @@ const HTML_PAGE = `<!DOCTYPE html>
 
 // Start Server
 const server = http.createServer((req, res) => {
-  // CORS & standard headers
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  // Restrict CORS strictly to localhost setup wizard origin
+  const origin = req.headers.origin;
+  if (origin === `http://localhost:${PORT}` || origin === `http://127.0.0.1:${PORT}`) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 

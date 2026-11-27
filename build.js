@@ -50,7 +50,7 @@ async function build() {
   console.log('✓ Wrote bookmarklet.txt (' + standaloneBookmarklet.length + ' bytes)');
 
   // 4. Official Mobile Loader Bookmarklet
-  const mobileLoader = "javascript:(function(){const s=document.createElement('script');s.src='https://jairaj26.github.io/blinkit-deals/blinkit-deals.min.js?t='+Date.now();document.head.appendChild(s);})();";
+  const mobileLoader = "javascript:(function(){const s=document.createElement('script');s.src='https://jairaj26.github.io/blinkit-deals/blinkit-deals.min.js?t='+Date.now();s.onerror=function(){alert('Failed to load Blinkit Deals. Make sure you are on blinkit.com or use the Standalone code.');};document.head.appendChild(s);})();";
 
   // 5. Build index.html
   const indexHtml = `<!DOCTYPE html>
@@ -402,7 +402,7 @@ async function build() {
     <div class="card card-highlight">
       <div class="section-title">📱 Official Mobile Bookmarklet (Android & iOS)</div>
       <p style="font-size: 13.5px; color: #065f46; margin-bottom: 12px;">
-        Designed specifically for mobile browsers where bookmark URLs have length limits. Loads directly via GitHub Pages in just 160 characters:
+        Designed specifically for mobile browsers where bookmark URLs have length limits. Loads directly via GitHub Pages in a compact 1-line loader:
       </p>
 
       <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:14px;">

@@ -1,6 +1,6 @@
 /**
  * Blinkit Deal Hunter API Fetcher
- * Strictly fetches Page 1 of 36 essential categories sorted by discount descending.
+ * Strictly fetches Page 1 of 50 essential categories sorted by discount descending.
  * Supports dual fetch modes:
  *  1. Direct REST Fetch (fast, uses headers + cookies + optional PROXY_URL).
  *  2. Headless Browser (Puppeteer) fallback with native Linux fingerprint & Turnstile wait.
@@ -38,6 +38,19 @@ const ALL_KEYWORDS = [
   'biscuits', 'noodles', 'pasta', 'sauces', 'cereal', 'perfume', 'deodorant',
   'cleaning', 'baby', 'pet', 'electronics', 'cookware', 'wellness', 'beauty'
 ];
+
+const DEAL_THRESHOLD_RULES = [
+  { label: 'brand>90%', re: /\b(?:ant\s+esports|goboult|portronics|boat|wembley|home\s*essentials|lifelong)\b/i, check: (it) => Math.round(it.discountPct) > 90 },
+  { label: 'brand>95%', re: /\b(?:toyshine|kidology|dubstep|party\s*propz|kledia|dia\s*craft|desi\s*diya|urban\s*fix|sft)\b/i, check: (it) => Math.round(it.discountPct) > 95 },
+  { label: 'keyword<20rs', re: /\b(?:bracelets?|anklets?|diyas?|pooja|cables?|earrings?|mouse\s*pads?)\b/i, check: (it) => it.price < 20 },
+  { label: 'keyword>95%', re: /\bstring\s*lights?\b/i, check: (it) => Math.round(it.discountPct) > 95 },
+  { label: 'keyword>90%', re: /\b(?:bed\s*sheets?|beds?)\b/i, check: (it) => Math.round(it.discountPct) > 90 }
+];
+
+function passesDealThresholds(item) {
+  const haystack = `${item.brand || ''} ${item.name || ''}`.trim();
+  return DEAL_THRESHOLD_RULES.every((rule) => !rule.re.test(haystack) || rule.check(item));
+}
 
 function findBrowserExecutable() {
   if (process.env.PUPPETEER_EXECUTABLE_PATH && fs.existsSync(process.env.PUPPETEER_EXECUTABLE_PATH)) {
@@ -150,8 +163,8 @@ async function fetchKeywordPage0(keyword, config) {
     accept: '*/*',
     'accept-language': 'en-IN,en-US;q=0.9,en;q=0.8',
     app_client: 'consumer_web',
-    lat: String(config.lat || '13.0388595'),
-    lon: String(config.lon || '77.60125099999999'),
+    lat: String(config.lat || '12.9716'),
+    lon: String(config.lon || '77.5946'),
     origin: 'https://blinkit.com',
     referer: 'https://blinkit.com/',
     'sec-fetch-dest': 'empty',
@@ -213,7 +226,7 @@ function isCloudflareChallengeOrBlock(title, url) {
 /**
  * Headless browser runner when Cloudflare blocks direct REST fetches.
  */
-async function fetchViaBrowser(config = {}) {
+async function fetchViaBrowser(config = {}, keywords = ALL_KEYWORDS) {
   const executablePath = findBrowserExecutable();
   if (!executablePath) {
     throw new Error('No Chrome or Chromium browser executable found on this machine for browser mode.');
@@ -265,8 +278,8 @@ async function fetchViaBrowser(config = {}) {
     await page.setUserAgent(cleanUA);
     await page.setViewport({ width: 1280, height: 960 });
 
-    const lat = parseFloat(config.lat || '13.0388595');
-    const lon = parseFloat(config.lon || '77.60125099999999');
+    const lat = parseFloat(config.lat || '12.9716');
+    const lon = parseFloat(config.lon || '77.5946');
 
     // Set geolocation permissions
     const context = browser.defaultBrowserContext();
@@ -339,12 +352,12 @@ async function fetchViaBrowser(config = {}) {
 
     await sleep(2000);
 
-    console.log(`[BlinkitApi] Scanning ${ALL_KEYWORDS.length} categories inside browser session...`);
-    const { allResults, sampleError } = await page.evaluate(async (keywords, latStr, lonStr) => {
+    console.log(`[BlinkitApi] Scanning ${keywords.length} categories inside browser session...`);
+    const { allResults, sampleError } = await page.evaluate(async (kwList, latStr, lonStr) => {
       const allResults = [];
       let sampleError = null;
-      for (let i = 0; i < keywords.length; i++) {
-        const kw = keywords[i];
+      for (let i = 0; i < kwList.length; i++) {
+        const kw = kwList[i];
         const searchUrl = `https://blinkit.com/v1/layout/search?q=${encodeURIComponent(kw)}&search_type=type_to_search&page_index=0&offset=0&limit=15&oos_visibility=true&sort=discount_desc`;
         try {
           const res = await fetch(searchUrl, {
@@ -390,7 +403,7 @@ async function fetchViaBrowser(config = {}) {
         await new Promise((r) => setTimeout(r, 400));
       }
       return { allResults, sampleError };
-    }, ALL_KEYWORDS, String(lat), String(lon));
+    }, keywords, String(lat), String(lon));
 
     if (sampleError) {
       console.warn(`[BlinkitApi] Browser evaluation note: ${sampleError}`);
@@ -403,7 +416,7 @@ async function fetchViaBrowser(config = {}) {
 }
 
 /**
- * Scans all 36 categories, deduplicating products and filtering for high discounts.
+ * Scans all 50 categories, deduplicating products and filtering for high discounts.
  * @param {Object} config - { lat, lon, cookie, proxyUrl, minDiscount, useBrowser }
  * @returns {Promise<{ items: Array, categoriesScanned: number }>}
  */
@@ -439,8 +452,11 @@ async function fetchHighDiscountDeals(config = {}) {
       }
     }
 
-    if (!rawCategoryOutputs.length && blockedError) {
-      rawCategoryOutputs = await fetchViaBrowser(config);
+    if (blockedError && rawCategoryOutputs.length < ALL_KEYWORDS.length) {
+      const scannedKws = new Set(rawCategoryOutputs.map((e) => e.keyword));
+      const remaining = ALL_KEYWORDS.filter((kw) => !scannedKws.has(kw));
+      const browserOutputs = await fetchViaBrowser(config, remaining);
+      rawCategoryOutputs = rawCategoryOutputs.concat(browserOutputs);
     }
   }
 
@@ -451,7 +467,7 @@ async function fetchHighDiscountDeals(config = {}) {
 
     if (list && list.length) {
       for (const it of list) {
-        if (it.discountPct >= minDiscount && !it.soldOut) {
+        if (it.discountPct >= minDiscount && !it.soldOut && passesDealThresholds(it)) {
           const key = it.productId || `${it.name}|${it.variant}`;
           if (!seen.has(key)) {
             seen.add(key);

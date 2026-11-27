@@ -1,5 +1,7 @@
 # Dependency & temporary directories
 node_modules/
+__pycache__/
+*.pyc
 scratch/
 .system_generated/
 *.log

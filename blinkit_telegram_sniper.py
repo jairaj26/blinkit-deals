@@ -61,11 +61,16 @@ LOG_FILE = os.path.join(SCRIPT_DIR, "sniper.log")
 TASK_NAME = "BlinkitTelegramSniper"
 
 def log(msg: str):
-    """Print to stdout and safely append timestamped entry to sniper.log."""
+    """Print to stdout and safely append timestamped entry to sniper.log (with size cap)."""
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     line = f"[{timestamp}] {msg}"
     print(line)
     try:
+        if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 1_000_000:
+            with open(LOG_FILE, "r", encoding="utf-8", errors="replace") as f:
+                tail = f.readlines()[-2000:]
+            with open(LOG_FILE, "w", encoding="utf-8") as f:
+                f.writelines(tail)
         with open(LOG_FILE, "a", encoding="utf-8") as f:
             f.write(line + "\n")
     except Exception:
@@ -77,8 +82,8 @@ def load_env():
         "TELEGRAM_BOT_TOKEN": "",
         "TELEGRAM_CHAT_ID": "",
         "MIN_DISCOUNT": 80,
-        "BLINKIT_LAT": "13.0388595",
-        "BLINKIT_LON": "77.60125099999999",
+        "BLINKIT_LAT": "12.9716",
+        "BLINKIT_LON": "77.5946",
         "BLINKIT_COOKIE": ""
     }
 
@@ -130,8 +135,8 @@ def ensure_env_configured():
 
     token = input("1. Enter Telegram Bot Token: ").strip()
     chat_id = input("2. Enter Telegram Chat ID: ").strip()
-    lat = input("3. Enter Delivery Latitude [default: 13.0388595]: ").strip() or "13.0388595"
-    lon = input("4. Enter Delivery Longitude [default: 77.601251]: ").strip() or "77.60125099999999"
+    lat = input("3. Enter Delivery Latitude [default: 12.9716]: ").strip() or "12.9716"
+    lon = input("4. Enter Delivery Longitude [default: 77.5946]: ").strip() or "77.5946"
     min_disc = input("5. Enter Minimum Discount % [default: 80]: ").strip() or "80"
 
     env_content = f"""# Blinkit Deal Sniper Configuration
@@ -158,6 +163,50 @@ ALL_CATEGORIES = [
     'biscuits', 'noodles', 'pasta', 'sauces', 'cereal', 'perfume', 'deodorant',
     'cleaning', 'baby', 'pet', 'electronics', 'cookware', 'wellness', 'beauty'
 ]
+
+# ==============================================================================
+# Inflated Brand & Keyword Custom Threshold Rules
+# ==============================================================================
+# Each rule is (label, compiled_regex, predicate(item) -> bool).
+# An item matching any rule MUST satisfy its predicate to be sent to Telegram.
+
+BRAND_OVER_90_RE = re.compile(
+    r"\b(?:ant\s+esports|goboult|portronics|boat|wembley|home\s*essentials|lifelong)\b",
+    re.IGNORECASE,
+)
+BRAND_OVER_95_RE = re.compile(
+    r"\b(?:toyshine|kidology|dubstep|party\s*propz|kledia|dia\s*craft|desi\s*diya|urban\s*fix|sft)\b",
+    re.IGNORECASE,
+)
+KEYWORD_UNDER_20RS_RE = re.compile(
+    r"\b(?:bracelets?|anklets?|diyas?|pooja|cables?|earrings?|mouse\s*pads?)\b",
+    re.IGNORECASE,
+)
+KEYWORD_OVER_95_RE = re.compile(
+    r"\bstring\s*lights?\b",
+    re.IGNORECASE,
+)
+KEYWORD_OVER_90_RE = re.compile(
+    r"\b(?:bed\s*sheets?|beds?)\b",
+    re.IGNORECASE,
+)
+
+DEAL_THRESHOLD_RULES = [
+    ("brand>90%", BRAND_OVER_90_RE, lambda it: it["disc"] > 90),
+    ("brand>95%", BRAND_OVER_95_RE, lambda it: it["disc"] > 95),
+    ("keyword<20rs", KEYWORD_UNDER_20RS_RE, lambda it: it["sp"] < 20),
+    ("keyword>95%", KEYWORD_OVER_95_RE, lambda it: it["disc"] > 95),
+    ("keyword>90%", KEYWORD_OVER_90_RE, lambda it: it["disc"] > 90),
+]
+
+
+def passes_deal_thresholds(item: dict) -> tuple:
+    """Return (True, None) if item satisfies all matching brand/keyword thresholds, else (False, rule_label)."""
+    haystack = f"{item.get('brand', '')} {item.get('name', '')}".strip()
+    for label, pattern, check_fn in DEAL_THRESHOLD_RULES:
+        if pattern.search(haystack) and not check_fn(item):
+            return False, label
+    return True, None
 
 # ==============================================================================
 # Telegram Delivery
@@ -381,16 +430,28 @@ def filter_deals_with_cooloff(scanned_deals: list, today_str: str = None) -> tup
             history[pid] = record
             continue
 
-        # If seen on consecutive days at same discount, trigger 7-day suppression
+        # If seen on consecutive days at same discount, trigger 7-day suppression;
+        # if it disappeared for >= 2 days and returned, re-alert as fresh.
         last_seen = record.get("last_seen")
         if last_seen and last_seen != today_str:
             try:
                 last_seen_dt = date.fromisoformat(last_seen)
-                if (today_dt - last_seen_dt).days == 1:
+                gap_days = (today_dt - last_seen_dt).days
+                if gap_days == 1:
                     record["consecutive_days"] = record.get("consecutive_days", 1) + 1
                     if record["consecutive_days"] >= 2:
                         supp_end = today_dt + timedelta(days=7)
                         record["suppressed_until"] = supp_end.isoformat()
+                elif gap_days >= 2:
+                    record["consecutive_days"] = 1
+                    record["last_sent"] = today_str
+                    record["last_seen"] = today_str
+                    record["last_disc"] = curr_disc
+                    record["last_price"] = curr_price
+                    record["suppressed_until"] = None
+                    history[pid] = record
+                    deals_to_send.append(dict(item))
+                    continue
                 else:
                     record["consecutive_days"] = 1
             except Exception:
@@ -398,6 +459,11 @@ def filter_deals_with_cooloff(scanned_deals: list, today_str: str = None) -> tup
 
         record["last_seen"] = today_str
         history[pid] = record
+
+    # Prune entries not seen in the last 30 days to keep history file bounded
+    cutoff_str = (today_dt - timedelta(days=30)).isoformat()
+    for stale_pid in [k for k, v in history.items() if (v.get("last_seen") or "") < cutoff_str]:
+        del history[stale_pid]
 
     save_deals_history(history)
     return deals_to_send, history
@@ -491,18 +557,19 @@ def fetch_category_deals(category: str, lat: str, lon: str, cookie: str = "") ->
             extract_items_from_json(data.get("response", data), items)
             return items
     except Exception as e:
-        print(f"[!] Warning fetching '{category}': {e}")
+        log(f"[!] Warning fetching '{category}': {e}")
         return []
 
 
 def scan_all_categories() -> list:
-    """Scan across all 50 categories and filter by minimum discount."""
+    """Scan across all 50 categories and filter by minimum discount and brand/keyword rules."""
     min_disc = int(CFG.get("MIN_DISCOUNT", 80))
-    lat = str(CFG.get("BLINKIT_LAT", "13.0388595"))
-    lon = str(CFG.get("BLINKIT_LON", "77.60125099999999"))
+    lat = str(CFG.get("BLINKIT_LAT", "12.9716"))
+    lon = str(CFG.get("BLINKIT_LON", "77.5946"))
     cookie = CFG.get("BLINKIT_COOKIE", "")
 
     all_deals = []
+    skipped_rules = 0
     log(f"[*] Scanning 50 categories at location ({lat}, {lon}) for >={min_disc}% OFF...")
 
     for idx, cat in enumerate(ALL_CATEGORIES):
@@ -512,6 +579,10 @@ def scan_all_categories() -> list:
             if it.get("sold_out"):
                 continue
             if it["disc"] >= min_disc:
+                ok, _ = passes_deal_thresholds(it)
+                if not ok:
+                    skipped_rules += 1
+                    continue
                 all_deals.append(it)
                 cat_deals += 1
 
@@ -519,6 +590,9 @@ def scan_all_categories() -> list:
             log(f"    [+] {cat.capitalize()}: {cat_deals} deal(s) found")
 
         time.sleep(0.3)  # Polite pacing (entire scan ~15-18 seconds)
+
+    if skipped_rules > 0:
+        log(f"[*] Filtered out {skipped_rules} deal occurrence(s) via brand/keyword threshold rules.")
 
     # Deduplicate deals across categories by composite Product ID or sanitized name
     unique_deals = []

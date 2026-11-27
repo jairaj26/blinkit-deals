@@ -16,7 +16,7 @@
  * copies or substantial portions of the Software.
  *
  * Features:
- * - Server-side discount_desc sorting with 50% early-exit cutoff for lightning-fast crawls.
+ * - Server-side discount_desc sorting with 59% early-exit cutoff for lightning-fast crawls.
  * - 1-Click Popular Keyword chips (15 essential categories) fetching max 3 pages.
  * - ⚡ Scan All Deals: Mega Scout strictly fetching Page 1 of 25 essential categories with 2x auto-retry.
  * - In-memory session caching scoped by location with separate search & scout caches.
@@ -28,8 +28,13 @@
   "use strict";
 
   const ROOT_ID = "bk-deal-hunter";
+  const isBlinkitHost = () => /(^|\.)blinkit\.com$/i.test(location.hostname);
   const existing = document.getElementById(ROOT_ID);
   if (existing) {
+    if (typeof existing._toggle === "function") {
+      existing._toggle();
+      return;
+    }
     const root = existing.shadowRoot && existing.shadowRoot.getElementById("root");
     if (root) {
       const wasOpen = root.classList.contains("open");
@@ -64,11 +69,15 @@
           try {
             const val = JSON.parse(localStorage.getItem(k));
             if (val && typeof val === "object") {
-              if (val.lat && val.lon) storageCoords = val;
-              else if (val.coords && val.coords.lat) storageCoords = val.coords;
-              const candLoc = val.display_address || val.name || val.locality || val.cityName || val.area;
-              if (candLoc && typeof candLoc === "string" && !/^\d+$/.test(candLoc.trim())) {
-                storageLocality = candLoc.trim();
+              if (!(storageCoords.lat && storageCoords.lon)) {
+                if (val.lat && val.lon) storageCoords = val;
+                else if (val.coords && val.coords.lat && val.coords.lon) storageCoords = val.coords;
+              }
+              if (!storageLocality) {
+                const candLoc = val.display_address || val.name || val.locality || val.cityName || val.area;
+                if (candLoc && typeof candLoc === "string" && !/^\d+$/.test(candLoc.trim())) {
+                  storageLocality = candLoc.trim();
+                }
               }
             }
           } catch (_) {}
@@ -1559,11 +1568,11 @@
       }
     ]
   }
-];;
+];
 
   // ---------- Helpers ----------
-  const LIMIT = 15, MAX_PAGES = 200; // safety ceiling
-  const MIN_DISCOUNT_CUTOFF = 50; // Stop fetching next pages once discount drops below 50%
+  const LIMIT = 15;
+  const MIN_DISCOUNT_CUTOFF = 59; // Stop fetching next pages once discount drops below 59%
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const tx = (v) => (v && typeof v === "object" ? v.text || "" : v == null ? "" : String(v));
   const toNum = (s) => { const n = parseFloat(String(s).replace(/[^0-9.]/g, "")); return Number.isFinite(n) ? n : 0; };
@@ -1631,101 +1640,12 @@
     return out;
   }
 
-  // ---------- Category Listing API ----------
-  async function listingPage(o, offset, pageIdx, sortKey = "discount_desc") {
-    const body = {
-      offset: String(offset),
-      limit: String(LIMIT),
-      collection_filters: "[]",
-      collection_group_id: String(o.group),
-      collection_properties: JSON.stringify([{ id: 4179, name: "NEXT_PRODUCT_RECOMMENDATION", value: "true" }]),
-      collection_uuid: o.cat,
-      exclude_combos: "false",
-      last_snippet_type: "product_card_snippet_type_2",
-      last_widget_type: "product_container",
-      oos_visibility: "true",
-      page_index: String(pageIdx),
-      products: "[]",
-      total_entities_processed: String(offset),
-      total_pagination_items: String(LIMIT * MAX_PAGES),
-      applied_filters: null,
-      sort: sortKey,
-    };
-    const url = `https://blinkit.com/v1/layout/listing_widgets?collection_uuid=${encodeURIComponent(o.cat)}&collection_group_id=${encodeURIComponent(o.group)}&sort=${encodeURIComponent(sortKey)}`;
-    const r = await fetch(url, {
-      method: "POST",
-      signal: o.signal,
-      headers: { "content-type": "application/json", app_client: "consumer_web", lat: CTX.lat, lon: CTX.lon },
-      body: JSON.stringify(body),
-    });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    return r.json();
-  }
-
   function shouldStopAtCutoff(pageItems) {
     if (!pageItems || pageItems.length === 0) return true;
     if (pageItems.every((it) => it.soldOut)) return true;
     const lastRow = pageItems.slice(-3);
     const hasAboveCutoff = lastRow.some((it) => Math.round(it.discountPct) >= MIN_DISCOUNT_CUTOFF);
     return !hasAboveCutoff;
-  }
-
-  // ---------- Category Crawler ----------
-  async function crawl(o, onProgress) {
-    const seen = new Set();
-    const items = [];
-    let pageIdx = 0, offset = 0, failedPages = 0, complete = false;
-
-    while (pageIdx < MAX_PAGES) {
-      if (o.signal && o.signal.aborted) {
-        if (items.length > 0) {
-          return { items, complete: false, partial: failedPages > 0, cancelled: true, pagesScanned: pageIdx };
-        }
-        throw new DOMException("Aborted", "AbortError");
-      }
-      let resJson;
-      try {
-        resJson = await listingPage(o, offset, pageIdx, "discount_desc");
-      } catch (err) {
-        if (err.name === "AbortError" || (o.signal && o.signal.aborted)) {
-          if (items.length > 0) {
-            return { items, complete: false, partial: failedPages > 0, cancelled: true, pagesScanned: pageIdx };
-          }
-          throw err;
-        }
-        failedPages++;
-        break;
-      }
-
-      const pageItems = parseItems(resJson);
-      let newCount = 0;
-      for (const it of pageItems) {
-        const key = it.productId || (it.name + "|" + it.variant);
-        if (!seen.has(key)) {
-          seen.add(key);
-          items.push(it);
-          newCount++;
-        }
-      }
-
-      pageIdx++;
-      offset += LIMIT;
-      onProgress(items.length, pageIdx);
-
-      if (newCount === 0 || shouldStopAtCutoff(pageItems)) {
-        complete = true;
-        break;
-      }
-      await sleep(150);
-      if (o.signal && o.signal.aborted) {
-        if (items.length > 0) {
-          return { items, complete: false, partial: failedPages > 0, cancelled: true, pagesScanned: pageIdx };
-        }
-        throw new DOMException("Aborted", "AbortError");
-      }
-    }
-
-    return { items, complete: complete || pageIdx >= MAX_PAGES, partial: failedPages > 0, cancelled: false, pagesScanned: pageIdx };
   }
 
   // ---------- Keyword Search Crawler ----------
@@ -1797,9 +1717,8 @@
       pageIdx++;
       onProgress(items.length, pageIdx);
 
-      // Page 1 (pageIdx === 1) is fetched by default regardless of discount.
-      // Subsequent pages (pages 2 and 3) are fetched only if items were returned and discount >= MIN_DISCOUNT_CUTOFF.
-      if (!list || list.length === 0 || (pageIdx >= 1 && (items.length === beforeCount || shouldStopAtCutoff(list)))) {
+      // Page 1 & Page 2 are fetched whenever new items exist; Page 3 is fetched only if discount >= MIN_DISCOUNT_CUTOFF.
+      if (!list || list.length === 0 || items.length === beforeCount || (pageIdx >= 2 && shouldStopAtCutoff(list))) {
         complete = true;
       }
 
@@ -1959,6 +1878,7 @@ tr:hover td{background:var(--soft)}
   .cprice b{font-size:12px}
   .cprice s{font-size:10.5px}
   table{width:100%!important;table-layout:fixed!important;border-collapse:collapse}
+  th{top:82px}
   th,td{padding:6px 4px;overflow:hidden;box-sizing:border-box}
   .col-prod{width:60%!important;text-align:left}
   .col-price{width:22%!important;text-align:right}
@@ -2103,14 +2023,16 @@ tr:hover td{background:var(--soft)}
     function exportCsv() {
       const q = (v) => {
         let s = String(v == null ? "" : v);
-        if (/^[=+\-@]/.test(s)) s = "'" + s;
+        if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
         return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
       };
-      const lines = [["Name", "Category", "Brand", "Variant", "MRP", "Price", "Discount %", "Savings", "In stock", "Rating"]]
-        .concat(visible().map((i) => [i.name, i.category || "", i.brand, i.variant, i.mrp, i.price, i.discountPct, i.savings, i.soldOut ? "no" : "yes", i.rating]))
+      const lines = [["Name", "Category", "Brand", "Variant", "MRP", "Price", "Discount %", "Savings", "In stock", "Rating", "URL"]]
+        .concat(visible().map((i) => [i.name, i.category || "", i.brand, i.variant, i.mrp, i.price, i.discountPct, i.savings, i.soldOut ? "no" : "yes", i.rating, getProductUrl(i)]))
         .map((r) => r.map(q).join(","));
-      const a = h("a", { href: URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" })), download: "blinkit-deals.csv" });
+      const blobUrl = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+      const a = h("a", { href: blobUrl, download: "blinkit-deals.csv" });
       document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
     }
 
     const titleH1 = h("h1", { text: D.meta.category + " \u203A " + D.meta.subcategory });
@@ -2121,11 +2043,15 @@ tr:hover td{background:var(--soft)}
       titleH1.textContent = D.meta.category + " \u203A " + D.meta.subcategory;
       const maxOff = D.items.reduce((m, i) => Math.max(m, i.discountPct), 0);
       const inStockN = D.items.filter((i) => !i.soldOut).length;
-      metaWrap.replaceChildren(
+      const metaParts = [
         h("span", { text: D.items.length + " products" }),
         h("span", { text: "up to " + Math.round(maxOff) + "% off" }),
         h("span", { text: inStockN + " in stock" })
-      );
+      ];
+      if (D.meta.locality && D.meta.locality !== "Location not set") {
+        metaParts.push(h("span", { text: "\uD83D\uDCCD " + D.meta.locality }));
+      }
+      metaWrap.replaceChildren(...metaParts);
 
       const notes = [];
       if (D.retryingCategories && D.retryingCategories.length) {
@@ -2241,7 +2167,7 @@ tr:hover td{background:var(--soft)}
     topBar.append(title, right);
 
     const f = document.createElement("iframe");
-    f.setAttribute("sandbox", "allow-scripts allow-downloads");
+    f.setAttribute("sandbox", "allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox");
     f.style.cssText = "flex:1;border:0;width:100%";
     f.srcdoc = html;
 
@@ -2320,7 +2246,7 @@ button,select,input{font:inherit;color:inherit}
 @media (max-width:640px){
   .launcher{right:18px;bottom:96px;width:50px;height:50px;border-width:2.5px}
 }
-.drawer{position:fixed;top:0;right:0;height:100vh;width:320px;max-width:100vw;background:var(--bg);border-left:1px solid var(--line);box-shadow:-10px 0 30px rgba(0,0,0,.1);display:flex;flex-direction:column;transform:translateX(100%);visibility:hidden;transition:transform .18s ease,visibility 0s .18s;z-index:9999;pointer-events:auto}
+.drawer{position:fixed;top:0;right:0;height:100vh;width:320px;max-width:100vw;background:var(--bg);border-left:1px solid var(--line);box-shadow:-10px 0 30px rgba(0,0,0,.1);display:flex;flex-direction:column;transform:translateX(100%);visibility:hidden;transition:transform .18s ease,visibility 0s .18s;z-index:2147483647;pointer-events:auto}
 .open .drawer{transform:none;visibility:visible;transition-delay:0s}
 header{display:flex;justify-content:space-between;align-items:center;padding:10px 16px 8px}
 .title{font-size:14.5px;font-weight:700;display:flex;align-items:center;gap:6px;line-height:1.2}
@@ -2488,7 +2414,13 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
       $("ctx").textContent = "";
       $("ctx").style.display = "none";
     }
-    $("locwarn").hidden = CTX.detected;
+    if (!isBlinkitHost()) {
+      $("locwarn").innerHTML = '⚠️ Please open <a href="https://blinkit.com" target="_blank" rel="noopener noreferrer" style="color:inherit;font-weight:700;text-decoration:underline">blinkit.com</a> and set your delivery address first, then click this bookmarklet.';
+      $("locwarn").hidden = false;
+    } else {
+      $("locwarn").textContent = "⚠️ Delivery location not detected. Please select your delivery address on Blinkit so prices and stock match your store.";
+      $("locwarn").hidden = CTX.detected;
+    }
   }
   updateContextUI();
 
@@ -2499,10 +2431,15 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
       $("kw-input").focus();
     }
   };
+  host._toggle = () => setOpen(!$("root").classList.contains("open"));
+  const onEsc = (e) => { if (e.key === "Escape") setOpen(false); };
   $("launcher").onclick = () => setOpen(true);
   $("minimize").onclick = () => setOpen(false);
-  $("close").onclick = () => host.remove();
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") setOpen(false); });
+  $("close").onclick = () => {
+    document.removeEventListener("keydown", onEsc);
+    host.remove();
+  };
+  document.addEventListener("keydown", onEsc);
 
   function setStatus(msg, isError) {
     $("status").textContent = msg;
@@ -2726,6 +2663,10 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
   // Category deals fetch: fetches Page 1 of each selected subcategory
   $("go").onclick = async () => {
     if (busy || !sel.cat || sel.selectedGroups.size === 0) return;
+    if (!isBlinkitHost()) {
+      setStatus("Please open blinkit.com and set your delivery address first.", true);
+      return;
+    }
     updateContextUI();
     if (!CTX.detected) {
       setStatus("Please select your delivery address on Blinkit first.", true);
@@ -2834,6 +2775,10 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
       return;
     }
     if (busy) return;
+    if (!isBlinkitHost()) {
+      setStatus("Please open blinkit.com and set your delivery address first.", true);
+      return;
+    }
 
     updateContextUI();
     if (!CTX.detected) {
@@ -2898,6 +2843,10 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
   // Multi-Category Mega Deal Scout: strictly page 1 of 25 essential categories with auto-retry
   async function scanAllKeywords() {
     if (busy) return;
+    if (!isBlinkitHost()) {
+      setStatus("Please open blinkit.com and set your delivery address first.", true);
+      return;
+    }
     updateContextUI();
     if (!CTX.detected) {
       setStatus("Please select your delivery address on Blinkit first.", true);
@@ -2984,7 +2933,7 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
 
       if (ctrl.signal && ctrl.signal.aborted) cancelled = true;
 
-      if (!items.length) {
+      if (!items.length && (cancelled || failedKeywords.length === 0)) {
         if (cancelled) {
           setStatus("Scan cancelled.");
           return;
@@ -2994,26 +2943,31 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
 
       items.sort((a, b) => b.discountPct - a.discountPct || b.savings - a.savings);
 
-      // Requirement: Display results BEFORE retrying!
-      const initialData = {
-        items: [...items],
-        complete: failedKeywords.length === 0 && !cancelled,
-        partial: failedKeywords.length > 0,
-        cancelled: cancelled,
-        retryingCategories: !cancelled && failedKeywords.length > 0 ? [...failedKeywords] : [],
-        retryAttempt: 1,
-        maxRetries: 2,
-        meta: {
-          category: "⚡ All Deals Scout",
-          subcategory: items.length + " deals across " + (ALL_KEYWORDS.length - failedKeywords.length) + "/" + ALL_KEYWORDS.length + " categories" + (cancelled ? " (early stop)" : ""),
-          locality: CTX.locality,
-          chainId: CTX.chainId,
-          at: Date.now(),
-        },
-      };
+      let hasShownResults = false;
+      let mode = null;
+      if (items.length > 0) {
+        // Requirement: Display results BEFORE retrying!
+        const initialData = {
+          items: [...items],
+          complete: failedKeywords.length === 0 && !cancelled,
+          partial: failedKeywords.length > 0,
+          cancelled: cancelled,
+          retryingCategories: !cancelled && failedKeywords.length > 0 ? [...failedKeywords] : [],
+          retryAttempt: 1,
+          maxRetries: 2,
+          meta: {
+            category: "⚡ All Deals Scout",
+            subcategory: items.length + " deals across " + (ALL_KEYWORDS.length - failedKeywords.length) + "/" + ALL_KEYWORDS.length + " categories" + (cancelled ? " (early stop)" : ""),
+            locality: CTX.locality,
+            chainId: CTX.chainId,
+            at: Date.now(),
+          },
+        };
 
-      const initialHtml = buildResultsHtml(initialData);
-      const mode = displayResults(initialHtml);
+        const initialHtml = buildResultsHtml(initialData);
+        mode = displayResults(initialHtml);
+        hasShownResults = true;
+      }
 
       if (cancelled) {
         setStatus("Stopped early! Showing " + items.length + " deals" + (mode === "tab" ? ". Opened in a new tab." : "."));
@@ -3027,17 +2981,23 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
 
       // If any failed, pause and retry up to 2 times
       let toRetry = [...failedKeywords];
-      setStatus("Showing " + items.length + " deals. Pausing to retry " + toRetry.length + " categories (attempt 1/2)...");
+      setStatus((hasShownResults ? "Showing " + items.length + " deals. " : "Initial scan rate-limited. ") + "Pausing to retry " + toRetry.length + " categories (attempt 1/2)...");
 
       // Pause before retry 1 to allow rate limiter to reset
       await sleep(2000);
 
       for (let attempt = 1; attempt <= 2 && toRetry.length > 0; attempt++) {
-        if (ctrl.signal && ctrl.signal.aborted) break;
+        if (ctrl.signal && ctrl.signal.aborted) {
+          cancelled = true;
+          break;
+        }
 
         const stillFailed = [];
         for (let k = 0; k < toRetry.length; k++) {
-          if (ctrl.signal && ctrl.signal.aborted) break;
+          if (ctrl.signal && ctrl.signal.aborted) {
+            cancelled = true;
+            break;
+          }
           const kw = toRetry[k];
           setStatus("Retrying '" + kw + "' (" + (k + 1) + "/" + toRetry.length + ", attempt " + attempt + "/2)...");
 
@@ -3065,12 +3025,41 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
               }
             }
           } catch (err) {
+            if (err.name === "AbortError" || (ctrl.signal && ctrl.signal.aborted)) {
+              cancelled = true;
+              break;
+            }
             stillFailed.push(kw);
           }
 
-          if (k < toRetry.length - 1) {
+          if (k < toRetry.length - 1 && !cancelled) {
             await sleep(350);
           }
+        }
+
+        if (cancelled) {
+          if (items.length > 0) {
+            items.sort((a, b) => b.discountPct - a.discountPct || b.savings - a.savings);
+            const cancelData = {
+              items: [...items],
+              complete: false,
+              partial: true,
+              cancelled: true,
+              meta: {
+                category: "⚡ All Deals Scout",
+                subcategory: items.length + " deals across " + ALL_KEYWORDS.length + " categories (early stop)",
+                locality: CTX.locality,
+                chainId: CTX.chainId,
+                at: Date.now(),
+              },
+            };
+            if (hasShownResults) updateResults(cancelData);
+            else displayResults(buildResultsHtml(cancelData));
+            setStatus("Stopped early! Showing " + items.length + " deals.");
+          } else {
+            setStatus("Scan cancelled.");
+          }
+          return;
         }
 
         toRetry = stillFailed;
@@ -3096,12 +3085,19 @@ footer{padding:8px 16px 10px;border-top:1px solid var(--line);min-height:44px}
           },
         };
 
-        updateResults(updatedData);
+        if (items.length > 0 || hasShownResults) {
+          updateResults(updatedData);
+          hasShownResults = true;
+        }
 
         if (toRetry.length > 0 && attempt < 2) {
-          setStatus("Showing " + items.length + " deals. Pausing before final retry (" + toRetry.length + " categories remaining)...");
+          setStatus((hasShownResults ? "Showing " + items.length + " deals. " : "") + "Pausing before final retry (" + toRetry.length + " categories remaining)...");
           await sleep(3000);
         }
+      }
+
+      if (!items.length) {
+        throw new Error("No discounted products found across keywords (rate-limited by Blinkit).");
       }
 
       if (toRetry.length === 0) {

@@ -58,7 +58,7 @@ If you prefer an offline self-contained bookmark without external network calls:
 Mobile browsers do not allow dragging bookmarks, but you can set it up in 60 seconds using the official ultra-compact mobile loader:
 
 ```javascript
-javascript:(function(){const s=document.createElement('script');s.src='https://jairaj26.github.io/blinkit-deals/blinkit-deals.min.js?t='+Date.now();document.head.appendChild(s);})();
+javascript:(function(){const s=document.createElement('script');s.src='https://jairaj26.github.io/blinkit-deals/blinkit-deals.min.js?t='+Date.now();s.onerror=function(){alert('Failed to load Blinkit Deals. Make sure you are on blinkit.com or use the Standalone code.');};document.head.appendChild(s);})();
 ```
 
 #### Step-by-Step Mobile Instructions:
@@ -125,14 +125,17 @@ Just like the BigBasket automation, this runs completely natively on your Window
 * **100% Silent (`pythonw.exe`)**: Executes via the background Python worker (`pythonw.exe`). No command prompt window, no terminal, and no browser window ever pops up or disrupts your screen.
 * **Zero RAM Wasted**: Between hourly runs, the bot uses **0 MB RAM**. It wakes up at `:10`, checks 50 categories in ~18 seconds, sends Telegram alerts, and immediately closes.
 * **Smart Deduplication & 7-Day Cooloff**: Won't spam you with duplicate alerts.
+* **Custom Brand & Keyword Thresholds**: Supports stricter discount/price overrides for inflated brands and noisy product keywords in `blinkit_telegram_sniper.py`.
+
+*(Note: An alternative Node.js/Puppeteer bot and visual setup wizard also live under `blinkit-bot/` for environments that need headless browser Cloudflare bypass.)*
 
 #### 1-Click Quick Setup:
 1. Configure your `.env` (or copy `.env.example` to `.env`):
    ```ini
    TELEGRAM_BOT_TOKEN=123456789:ABCdefGhIJKlmNoPQRstuvWXyz
    TELEGRAM_CHAT_ID=1234567890
-   BLINKIT_LAT=13.0388595
-   BLINKIT_LON=77.60125099999999
+   BLINKIT_LAT=12.9716
+   BLINKIT_LON=77.5946
    MIN_DISCOUNT=80
    ```
 2. Double-click **`install_task.bat`** (or run `python blinkit_telegram_sniper.py --install-task`).  
